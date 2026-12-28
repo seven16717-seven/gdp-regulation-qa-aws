@@ -1,5 +1,13 @@
 # 藥品運銷法規查詢服務（AWS）
 
+**English summary.** A serverless lookup service for Taiwan's Good Distribution Practice regulation for medicines. Ask a question in everyday warehouse language and it returns the three most relevant clauses with exact citations.
+
+- **Infrastructure:** AWS Lambda behind an IAM-authenticated function URL, CloudWatch alarms and X-Ray, all managed with Terraform (13 resources, remote state in S3).
+- **CI:** GitHub Actions runs tests, Checkov and a read-only `terraform plan` using OIDC, with no stored AWS keys.
+- **Evaluation:** 75 questions, each set committed before use. Vector search led on development questions but only tied with BM25 on two held-out sets (17/28 each), so it was not shipped.
+
+---
+
 ![test](https://github.com/seven16717-seven/gdp-regulation-qa-aws/actions/workflows/test.yml/badge.svg)
 
 用現場的說法提問，系統從《西藥優良運銷準則》列出最相關的三條條文，並附上附表與條號，由使用者自行確認是否適用。所有雲端資源以 Terraform 建立，可銷毀、可重建，並有監控告警與 IAM 驗證的 API 入口。
@@ -19,7 +27,7 @@
 | 量化評測 | 75 題測試集，題目與選擇規則都在執行前提交；驗證失敗後不調整門檻，改變設計並另出新題重新驗證 |
 | 除錯 | OIDC 登入被拒絕、訊息沒有說明原因時，用暫時的偵錯步驟找出兩個成因 |
 
-實際操作的截圖見[實作紀錄](#實作紀錄)。
+更多內容：[實作紀錄與截圖](docs/evidence.md)、[部署與操作步驟](docs/operations.md)、[遇到的問題與處理](docs/troubleshooting.md)。
 
 ## 成果一覽
 
@@ -35,7 +43,7 @@
 | CI | 完成 | GitHub Actions 於每次推送執行測試與評測 |
 | 自動化 plan | 完成 | GitHub Actions 以 OIDC 取得短期憑證，用唯讀角色執行 `terraform plan`，儲存庫不含任何 AWS 金鑰 |
 | Terraform 檢查 | 完成 | GitHub Actions 檢查格式、語法，並以 Checkov 掃描安全設定；接受的 9 項警告都在程式碼中註明理由 |
-| LLM 生成（Bedrock） | 受阻 | 帳戶層級的存取限制，AWS 支援回覆無法手動調整、由系統自動重新評估；程式已完成，可用環境變數切換 |
+| LLM 生成（Bedrock） | 未啟用 | 帳戶層級的存取限制，AWS 已書面確認與設定、身分或用量無關，沒有恢復時間表。系統不依賴它即可運作，保留環境變數切換 |
 
 ## 架構
 
@@ -121,102 +129,18 @@ flowchart LR
 | 2 個 CloudWatch 告警 | Lambda Errors、處理過的生成錯誤 |
 | OIDC 提供者、`rag-project-github-plan` 角色與政策 | 讓 GitHub Actions 以短期憑證執行唯讀的 `terraform plan` |
 
-Terraform 狀態存放在 S3 儲存桶（版本控制、加密、封鎖公開存取），以內建的 `use_lockfile` 防止同時寫入，不需要另外的 DynamoDB 資料表。儲存桶必須先於 Terraform 存在，所以用指令一次性建立（見下方）。
+Terraform 狀態存放在 S3 儲存桶（版本控制、加密、封鎖公開存取），以內建的 `use_lockfile` 防止同時寫入，不需要另外的 DynamoDB 資料表。儲存桶必須先於 Terraform 存在，所以用指令一次性建立（見[操作步驟](docs/operations.md)）。
 
 實測紀錄：
 
 - 銷毀 31.2 秒、重建 32.8 秒，重建後呼叫結果與銷毀前相同；並以 AWS CLI 獨立確認資源已刪除。
 - 172 段條文：冷啟動執行 2.72 ms（初始化 100.86 ms，計費 104 ms），暖啟動 1.93 ms，記憶體使用 35 MB。第一版 18 段時為 2.35 ms、1.77 ms、33 MB。
 - 未簽章呼叫函式 URL 回 HTTP 403；簽章呼叫回 HTTP 200，列出條文與出處。
-- 以 `set-alarm-state` 手動觸發兩個告警，1 分鐘內收到通知信，約 5 分鐘後自動恢復為 OK；之後也由真實的程式錯誤觸發過一次（見[實作紀錄](#實作紀錄)第 7 項）。
+- 以 `set-alarm-state` 手動觸發兩個告警，1 分鐘內收到通知信，約 5 分鐘後自動恢復為 OK；之後也由真實的程式錯誤觸發過一次（見[實作紀錄](docs/evidence.md)第 7 項）。
 - 狀態由本機遷移到 S3 後，`terraform plan` 顯示 No changes，10 項資源無變動；遷移前已先備份狀態檔。
 - CI 以 OIDC 執行 `terraform plan`，13 項資源回報 No changes。程式碼與實際信任政策不一致時，CI 會把差異列出來（漂移偵測），推送修正後恢復一致。
 
-## 實作紀錄
-
-以下是實際操作的截圖。第 8、9 項為目前版本，其餘拍攝於第一版知識庫期間。截圖中的灰色方塊，是遮蔽掉的 AWS 帳戶 ID 與 GitHub 數字 ID。
-
-### 1. 銷毀與重建
-
-![terraform destroy 與 apply 的終端機輸出](docs/images/01-destroy-rebuild.png)
-
-上半是 `terraform destroy`（4 項資源、31.2 秒），並以 AWS CLI 獨立確認函式與角色已不存在；下半是重新 `apply`（4 項資源、32.8 秒）。截圖當時 Terraform 管理 4 項資源，之後擴充到 13 項。
-
-### 2. 狀態遷移到 S3
-
-![terraform init -migrate-state 的輸出](docs/images/02-remote-state-migration.png)
-
-`terraform init -migrate-state` 把本機狀態遷移到 S3，輸出 `Successfully configured the backend "s3"`。遷移前已先備份狀態檔，遷移後 `terraform plan` 顯示 No changes。
-
-### 3. 排查 OIDC 登入被拒絕
-
-![偵錯步驟的輸出與失敗的 configure-aws-credentials 步驟](docs/images/03-oidc-debug.png)
-
-下方紅色叉號是被拒絕的 `configure-aws-credentials` 步驟，錯誤訊息沒有說明原因。暫時加入的偵錯步驟印出 secret 長度為 55（應為 54，結尾多了換行），以及 GitHub 實際送出的 `sub`（含擁有者與儲存庫 ID），據此重存 secret 並修正信任條件。修正後已移除這個偵錯步驟。
-
-### 4. CI 的 plan：無變動
-
-![GitHub Actions 的 terraform plan 輸出：No changes](docs/images/04-ci-no-changes.png)
-
-在 main 分支上，GitHub Actions 以 OIDC 短期憑證執行 `terraform plan`，輸出 `No changes. Your infrastructure matches the configuration.`。
-
-### 5. 漂移偵測
-
-![CI 的 plan 列出信任政策 sub 條件的差異](docs/images/05-drift-detection.png)
-
-程式碼與實際的信任政策不一致時，CI 的 plan 把 `sub` 條件的差異逐項列出（`Plan: 0 to add, 1 to change, 0 to destroy`）。推送修正後，下一次 plan 恢復為 No changes。
-
-### 6. 一次完整的修正：從發現錯誤到部署
-
-自我審查時發現，問題只有標點符號（例如 `?`）時切不出任何字詞，計算涵蓋率會除以零，函式直接當掉。處理過程：先寫會失敗的測試，修正後 11 項全部通過，評測數字不變；再開 pull request，由 CI 執行 plan。
-
-![pull request 觸發的 terraform plan，只更新 Lambda 的程式碼雜湊](docs/images/06-pr-plan.png)
-
-plan 只更新 Lambda 的程式碼（`source_code_hash`），沒有動到其他資源。合併後在 CloudShell 人工 `apply`，部署的雜湊值與 pull request 中的 plan 相同，確認上線的就是檢查過的程式碼。
-
-![同一個問題在部署前後的呼叫結果](docs/images/07-fix-before-after.png)
-
-上：舊版回 `FunctionError: Unhandled`（`ZeroDivisionError`）。中：部署，1 項變更。下：新版正確拒答。
-
-### 7. 告警由真實錯誤觸發
-
-![CloudWatch 告警通知信，狀態由 OK 變為 ALARM](docs/images/08-alarm-email.png)
-
-部署修正前在線上重現上述錯誤，`rag-project-lambda-errors` 告警由 OK 轉為 ALARM，並寄出通知信。
-
-### 8. API 的身分驗證與回覆
-
-![未簽章回 403，簽章後列出三條條文與出處](docs/images/09-api-auth.png)
-
-依序為：未簽章呼叫回 HTTP 403；簽章後列出最相關的三條，第一條為正確的附表五 5.5.4；與條文沒有共同字詞時，回覆「找不到相關條文」。
-
-### 9. 執行時間與結構化日誌
-
-![Lambda 的日誌，含冷啟動與暖啟動的執行時間](docs/images/10-lambda-log.png)
-
-冷啟動執行 2.72 ms（初始化 100.86 ms），暖啟動 1.93 ms。日誌只記錄問題長度與命中的條號，不記錄問題全文。
-
-### 10. 預算
-
-![AWS Budgets 的兩筆月預算](docs/images/11-budget.png)
-
-月預算 US$5。圖中的已使用金額是整個 AWS 帳戶當月的花費，不只這個專案。
-
-### 11. Terraform 檢查與安全掃描
-
-![pull request 的三個檢查全部通過](docs/images/12-ci-checks.png)
-
-每個改動 Terraform 的 pull request 都會經過三個檢查：處理函式測試、唯讀 plan，以及格式、語法與 Checkov 安全掃描。首次掃描有 10 項警告；處理後為 66 項通過、0 項失敗、9 項接受並註明理由。CI 角色的權限縮小並部署後，重新執行 plan 仍可正常完成，結果為 No changes。
-
-### 12. X-Ray 追蹤
-
-![追蹤模式為 Active，X-Ray 查得到呼叫紀錄](docs/images/13-xray.png)
-
-開啟追蹤後，X-Ray 查得到每次呼叫的耗時（7 至 21 ms），沒有錯誤。
-
 ## 如何執行
-
-### 本機
 
 ```bash
 python3 -m venv .venv
@@ -236,44 +160,7 @@ uv pip install sentence-transformers
 python compare_models.py            # 三種模型，向量與混合檢索
 ```
 
-### 一次性：建立遠端狀態儲存桶（在 AWS CloudShell 執行）
-
-```bash
-BUCKET=rag-project-tfstate-$(openssl rand -hex 4)   # 桶名全球唯一，加隨機字尾
-aws s3api create-bucket --bucket $BUCKET --region us-east-1
-aws s3api put-bucket-versioning --bucket $BUCKET --versioning-configuration Status=Enabled
-aws s3api put-public-access-block --bucket $BUCKET --public-access-block-configuration BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
-aws s3api put-bucket-encryption --bucket $BUCKET --server-side-encryption-configuration '{"Rules":[{"ApplyServerSideEncryptionByDefault":{"SSEAlgorithm":"AES256"}}]}'
-echo $BUCKET                                         # 填入 infra/backend.tf 的 bucket
-```
-
-已有本機狀態時，先備份 `terraform.tfstate`，再執行 `terraform init -migrate-state`。
-
-### 部署（在 AWS CloudShell 執行）
-
-```bash
-mkdir -p infra/src
-cp handler.py generators.py generate.py rag.py retrieve.py embedders.py vector_retrieve.py chunks.json infra/src/
-cd infra
-echo 'alert_email = "you@example.com"' > terraform.tfvars   # 不提交
-terraform init
-terraform plan -out=tfplan
-terraform apply tfplan
-```
-
-### 呼叫 API
-
-```bash
-python3 scripts/sign_call.py "$(terraform output -raw function_url)" "庫存應依照什麼原則出貨？"
-```
-
-### 設定 CI 的 plan（一次性）
-
-`infra/oidc.tf` 建立 OIDC 提供者與只能讀取的角色 `rag-project-github-plan`；`.github/workflows/plan.yml` 在 pull request 與手動觸發時執行 `terraform plan`。
-
-1. 套用 Terraform 後取得角色 ARN：`terraform output -raw github_plan_role_arn`。
-2. 在 GitHub 儲存庫的 Settings → Secrets and variables → Actions 新增 `AWS_PLAN_ROLE_ARN`（角色 ARN，結尾不可有換行）與 `ALERT_EMAIL`（與 `terraform.tfvars` 相同）。
-3. `oidc.tf` 的 `github_repo_subject` 要填 GitHub 實際送出的 subject（含擁有者與儲存庫 ID）。可在流程中暫時加一步印出 OIDC token 的 `sub` 取得。
+部署、呼叫 API 與設定 CI 的步驟見 [`docs/operations.md`](docs/operations.md)。
 
 ## 安全與成本
 
@@ -285,19 +172,6 @@ python3 scripts/sign_call.py "$(terraform output -raw function_url)" "庫存應�
 - AWS Budgets 月預算 US$5。Lambda 依呼叫計費，函式 URL 需簽章，閒置時幾乎不產生費用。
 - 知識庫為公開的法規命令，來源與處理方式見 [`regulations/README.md`](regulations/README.md)。
 
-## 遇到的問題與處理
-
-| 問題 | 處理 |
-|---|---|
-| Bedrock 呼叫持續 ThrottlingException（含跨區域推論設定檔，訊息為 Too many tokens per day），但控制台顯示 0 次請求、0 個令牌 | 訊息字面是每日額度，實際不是：第一次呼叫就被拒。AWS 支援回覆，這是帳戶對該模型按需推理（on-demand inference）的存取權限受限，與設定或用量無關；限制作用於整個帳戶，換 IAM 使用者或角色結果相同（已實測），AWS 無法手動調整，會依區域、付款記錄與使用情況自動重新評估，也不需另外提交申請。因此改用本機向量模型評測，正式版只列出條文、不依賴 LLM，並以環境變數保留切換到 Bedrock 的路徑 |
-| Service Quotas 顯示的數字前後不一致 | 不以配額表判斷，只以實際呼叫結果為準 |
-| CloudShell 家目錄只有 1 GB，`terraform init` 空間不足 | 外掛快取改放 `/tmp` |
-| 換用 IAM 使用者登入後，CloudShell 找不到 `rag-infra` 與狀態檔 | CloudShell 家目錄依登入身分各自獨立，狀態檔綁在原身分的家目錄。改回原身分完成遷移；之後狀態存在 S3，不再綁定任何人的家目錄 |
-| CI 的 OIDC 登入被拒（`Not authorized to perform sts:AssumeRoleWithWebIdentity`），訊息沒有說明原因 | 加入暫時的偵錯步驟，印出 secret 長度與 GitHub 實際送出的 `sub`，找到兩個原因：secret 結尾多了換行（55 字元，應為 54）；GitHub 的 `sub` 現在含擁有者與儲存庫的不可變 ID，與原本的信任條件不符。重存 secret，把信任條件改成精確比對含 ID 的 `sub`，再移除偵錯步驟 |
-| 在終端機貼多行 heredoc 時，最後一行沒有換行，下一段指令被併進檔案內容 | 用 `wc -l` 與 `md5sum` 比對校驗碼，找出多出的一行；之後每段貼完補一個換行，小幅修改改用 `sed` |
-| 問題只有標點符號時，函式因除以零而當掉 | 切不出字詞時改走找不到的流程；補上測試，經 pull request 檢查 plan 後部署 |
-| 推送 workflow 檔被拒 | fine-grained token 加上 Workflows 權限，限單一儲存庫、30 天到期 |
-
 ## 已知限制
 
 - 驗證題的前三名命中率約六成（17/28），大約五題有兩題沒有列到正確條文，主要原因是口語和法規用語差異太大。
@@ -307,9 +181,9 @@ python3 scripts/sign_call.py "$(terraform output -raw function_url)" "庫存應�
 
 ## 下一步
 
-1. Bedrock 存取開通後，先由模型把口語改寫成法規用語再檢索，並用新的驗證題確認是否有效。
-2. 收集現場人員的真實提問，取代 AI 撰寫的題目。
-3. 在 pull request 上留言顯示 plan 結果；`apply` 維持人工核准，不交給 CI。
+1. 收集現場人員的真實提問，取代 AI 撰寫的題目，重新評測。
+2. 在 pull request 上留言顯示 plan 結果；`apply` 維持人工核准，不交給 CI。
+3. 若 Bedrock 存取恢復，先由模型把口語改寫成法規用語再檢索，並用新的驗證題確認是否有效。
 
 ## 專案結構
 
@@ -327,4 +201,8 @@ python3 scripts/sign_call.py "$(terraform output -raw function_url)" "庫存應�
 | `infra/` | Terraform（main、lambda、alerts、api、backend、oidc） |
 | `scripts/sign_call.py` | SigV4 簽章呼叫範例 |
 | `.github/workflows/` | CI：`test.yml`（測試與評測）、`plan.yml`（OIDC 唯讀 plan）、`terraform-checks.yml`（格式、語法、Checkov） |
-| `docs/images/` | 實作紀錄截圖（已遮蔽帳戶 ID 與 GitHub 數字 ID） |
+| `docs/` | 實作紀錄與截圖（已遮蔽帳戶 ID 與 GitHub 數字 ID）、操作步驟、問題與處理 |
+
+## 授權
+
+程式碼採用 [MIT License](LICENSE)。`regulations/` 的條文為政府公布的法規命令，不屬於本授權範圍。
