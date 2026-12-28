@@ -1,0 +1,55 @@
+name: terraform-plan
+
+# 只執行 terraform plan（唯讀），不會建立、修改或刪除任何資源。
+# 以 OIDC 向 AWS 換取短期憑證，儲存庫中沒有任何長期存取金鑰。
+
+on:
+  pull_request:
+    paths:
+      - "infra/**"
+      - "handler.py"
+      - "generators.py"
+      - "generate.py"
+      - "rag.py"
+      - "retrieve.py"
+      - "embedders.py"
+      - "vector_retrieve.py"
+      - "chunks.json"
+      - ".github/workflows/plan.yml"
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.17.3"
+          terraform_wrapper: false
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_PLAN_ROLE_ARN }}
+          aws-region: us-east-1
+
+      - name: Build Lambda source
+        run: |
+          mkdir -p infra/src
+          cp handler.py generators.py generate.py rag.py retrieve.py embedders.py vector_retrieve.py chunks.json infra/src/
+
+      - name: Terraform init
+        working-directory: infra
+        run: terraform init -input=false
+
+      - name: Terraform plan
+        working-directory: infra
+        env:
+          TF_VAR_alert_email: ${{ secrets.ALERT_EMAIL }}
+        run: terraform plan -input=false -no-color -lock-timeout=60s

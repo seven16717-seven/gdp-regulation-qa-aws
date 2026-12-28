@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
+vectors/
+.terraform/
+*.tfstate
+*.tfstate.*
+tfplan
+infra/src/
+infra/build/
+.venv-embed/
+terraform.tfvars
