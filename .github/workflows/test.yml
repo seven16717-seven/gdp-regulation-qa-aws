@@ -20,5 +20,11 @@ jobs:
         run: python chunk.py
       - name: Run handler tests
         run: python test_handler.py
-      - name: Run retrieval baseline check
-        run: python evaluate.py
+      - name: Check chunks.json and the demo page are up to date
+        run: |
+          git diff --exit-code chunks.json
+          python scripts/build_demo.py --check
+      - name: Demo page gives the same results as retrieve.py
+        run: python scripts/check_demo.py
+      - name: Retrieval must meet the minimum hit rate
+        run: python evaluate.py --check

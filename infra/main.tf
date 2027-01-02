@@ -36,10 +36,6 @@ data "aws_caller_identity" "current" {}
 
 locals {
   function_name = "${var.project}-qa"
-  model_arns = [
-    "arn:aws:bedrock:${var.region}::foundation-model/amazon.titan-embed-text-v2:0",
-    "arn:aws:bedrock:${var.region}::foundation-model/amazon.nova-micro-v1:0",
-  ]
 }
 
 resource "aws_cloudwatch_log_group" "lambda" {
@@ -70,11 +66,7 @@ data "aws_iam_policy_document" "lambda_permissions" {
     actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
     resources = ["${aws_cloudwatch_log_group.lambda.arn}:*"]
   }
-  statement {
-    sid       = "InvokeOnlyProjectModels"
-    actions   = ["bedrock:InvokeModel"]
-    resources = local.model_arns
-  }
+  # 正式版不呼叫 Bedrock，所以沒有 bedrock:InvokeModel。之後啟用生成時，再加上指定模型的權限。
   statement {
     sid       = "WriteTraces"
     actions   = ["xray:PutTraceSegments", "xray:PutTelemetryRecords"]

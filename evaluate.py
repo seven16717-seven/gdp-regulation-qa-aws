@@ -4,9 +4,11 @@ python evaluate.py                     基礎與困難題，只跑 BM25
 python evaluate.py --embedder local    加上向量與 RRF 混合檢索
 python evaluate.py --val               另外跑驗證題（設定決定之後才使用）
 python evaluate.py --detail            列出每一題
+python evaluate.py --check             低於最低標準時以錯誤結束（CI 使用）
 """
 import argparse
 import json
+import sys
 from pathlib import Path
 
 from chunk import chunk_file
@@ -16,6 +18,10 @@ from retrieve import BM25Retriever, tokenize
 # 以下兩種拒答方法都評測過，效果不足，正式版沒有採用（見 README）
 THRESHOLD = 0.25                      # 字詞涵蓋率
 ANSWER_MIN, SUGGEST_MIN = 0.60, 0.30  # 向量相似度的三級回覆
+
+# CI 的最低標準：正式版 BM25 前三名至少要命中的題數（目前的實測值）。
+# 只看基礎與困難題；驗證題不參與，避免為了通過 CI 而針對驗證題調整。
+MIN_TOP3 = {"basic": 12, "hard": 5}
 
 
 def coverage(query, chunk):
@@ -82,6 +88,7 @@ def main():
     ap.add_argument("--embedder", choices=["hash", "local", "bedrock"])
     ap.add_argument("--val", action="store_true")
     ap.add_argument("--detail", action="store_true")
+    ap.add_argument("--check", action="store_true")
     args = ap.parse_args()
 
     chunks = load_chunks()
@@ -94,6 +101,7 @@ def main():
         retrievers[f"向量（{args.embedder}）"] = vec
         retrievers["混合（RRF k=60）"] = HybridRetriever([bm25, vec])
 
+    failed = []
     print(f"{len(chunks)} 段，拒答門檻 {THRESHOLD}")
     for name in ["basic", "hard"] + (["val"] if args.val else []):
         questions = json.loads(Path(f"evals/gdp_{name}.json").read_text(encoding="utf-8"))
@@ -102,8 +110,16 @@ def main():
         for label, ret in retrievers.items():
             t1, t3, n, mrr, a, r, m = evaluate(ret, questions, args.detail)
             print(f"{label} | {t1}/{n} | {t3}/{n} | {mrr:.2f} | {a}/{n} | {r}/{m}")
+            if label == "BM25" and t3 < MIN_TOP3.get(name, 0):
+                failed.append(f"{name}：前三名命中 {t3}，低於最低標準 {MIN_TOP3[name]}")
         if args.embedder:
             report_tiers(vec, questions)
+
+    if args.check:
+        if failed:
+            print("\n未達最低標準\n" + "\n".join(failed))
+            sys.exit(1)
+        print("\n達到最低標準")
 
 
 if __name__ == "__main__":

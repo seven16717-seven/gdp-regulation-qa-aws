@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>藥品法規查詢展示</title>
+<meta name="claude:search" content="藥品運銷法規查詢服務的作品展示頁。用倉庫現場的說法輸入問題，頁面從《西藥優良運銷準則》172 段條文列出最相關的三條，標出對到的字詞，並說明 AWS 架構、評測結果與限制。白底、洋紅色與貨架標籤的樣式。">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Noto+Sans+TC:wght@400;500;700;900&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#1c0a13);--ink:light-dark(#2b0c1b,#fbeaf1);--soft:light-dark(#6b4457,#d3aebf);--band:light-dark(#b0124f,#8c0d3e);--tint:light-dark(#fce6ee,#34121f);--line:light-dark(#e3b9ca,#5e2a40);--cold:light-dark(#00708f,#6fd3ec);--hit:light-dark(#bfeaf5,#0c5468);--label:light-dark(#fff,#270e19)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.7 "Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;overflow-x:clip}
+section,header,footer{padding:clamp(32px,5vw,64px) max(5vw,16px)}
+section>*,header>*,footer>*{max-width:1160px;margin-inline:auto}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(32px,5vw,50px);font-weight:900;line-height:1.15}
+h2{font-size:clamp(24px,3.2vw,34px);font-weight:900;line-height:1.3;margin-bottom:10px}h3{font-size:18px;font-weight:700}
+p{max-width:44em}a{color:inherit;text-underline-offset:4px}
+header{background:var(--band);color:#fff;padding-bottom:0}
+header p{margin-top:12px;font-size:17px;max-width:1160px}
+form{display:flex;gap:10px;margin-top:24px}
+input{flex:1;height:56px;border:0;border-radius:4px;padding:0 18px;font:inherit;font-size:18px;font-weight:500;background:#fff;color:#2b0c1b}
+button{font:inherit;cursor:pointer;min-height:44px}
+form button{border:0;border-radius:4px;padding:0 28px;background:#2b0c1b;color:#fff;font-weight:700;white-space:nowrap}
+:focus-visible{outline:3px solid #6fd3ec;outline-offset:2px}
+#chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+#chips button{background:none;color:#fff;border:1px solid #ffffff8c;border-radius:4px;padding:6px 14px;font-size:15px;text-align:start}
+#chips button[aria-pressed=true]{background:#fff;color:#8c0d3e;border-color:#fff}
+/* 貨架：層板上掛三張標籤 */
+#note{margin-top:26px;min-height:1.7em;font-weight:500;font-size:16px}
+.rail{height:14px;background:linear-gradient(#fff,#d9c4ce);margin-top:16px;border-radius:2px 2px 0 0}
+.shelf{background:var(--tint);padding-top:0}
+#out{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;align-items:start}
+.tag{background:var(--label);border:1px solid var(--line);border-top:0;border-radius:0 0 6px 6px;padding:16px 18px 18px;box-shadow:0 10px 0 -4px light-dark(#edc9d7,#14060d)}
+.tag .no{font:700 54px/1 "Barlow Condensed","Arial Narrow",sans-serif;color:light-dark(#b0124f,#ff8fb8);overflow-wrap:anywhere}
+.tag .no.zh{font:900 34px/1.5 "Noto Sans TC",sans-serif}
+.tag h3{margin:2px 0 8px}.tag p{font-size:15.5px;white-space:pre-line}
+.tag p.cut{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:8;overflow:hidden}
+.tag button{background:none;border:0;padding:0;color:var(--cold);text-decoration:underline;text-underline-offset:4px}
+mark{background:var(--hit);color:inherit;padding:1px 0}
+.none{grid-column:1/-1}.small{font-size:14px;color:var(--soft)}.shelf .small{margin-top:26px;margin-inline:auto;max-width:1160px}
+.flow{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:34px;margin-top:26px;padding:0;list-style:none}
+.flow li{position:relative;border:2px solid var(--ink);border-radius:6px;padding:14px 16px}
+.flow li:not(:last-child)::after{content:"";position:absolute;right:-27px;top:50%;width:16px;height:16px;border:solid var(--ink);border-width:3px 3px 0 0;transform:translateY(-50%) rotate(45deg)}
+.flow p{font-size:15px;color:var(--soft)}
+.ops{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:22px 40px;margin-top:28px}
+.ops p{font-size:15.5px;margin-top:2px}
+.eval{background:var(--tint)}
+.cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:48px;align-items:start}
+.cols p+p{margin-top:12px}
+.set{display:grid;grid-template-columns:7.5em 1fr;gap:2px 12px;align-items:center;margin-bottom:18px}
+.set b{grid-row:span 2;line-height:1.35}.set b small{display:block;font-weight:400;font-size:13px;color:var(--soft)}
+.bar{display:flex;align-items:center;gap:8px;font-size:14px;white-space:nowrap}
+.bar i{display:block;height:20px;width:calc((100% - 9.5em)*var(--w));border-radius:0 3px 3px 0;background:light-dark(#b0124f,#e0447f)}.bar.v i{background:light-dark(#8cb9c6,#3f8ea3)}
+footer{background:var(--band);color:#fff}footer p+p{margin-top:8px}footer p{margin-inline:auto;max-width:1160px}
+@media(max-width:820px){#out,.cols{grid-template-columns:minmax(0,1fr)}.cols{gap:28px}.flow{grid-template-columns:minmax(0,1fr);gap:30px}.flow li:not(:last-child)::after{right:auto;left:50%;top:auto;bottom:-20px;transform:translateX(-50%) rotate(135deg)}}
+@media(max-width:560px){form{flex-direction:column}form button{min-height:50px}.ops{grid-template-columns:minmax(0,1fr)}input{flex:none;width:100%}}
+</style></head><body>
+<header>
+<h1>倉庫現場的問題，找到對應的藥品法規</h1>
+<p>輸入平常的說法，從《西藥優良運銷準則》172 段條文中列出最相關的三條和條號。</p>
+<form id="f"><input id="q" aria-label="輸入問題" maxlength="500" value="電腦當機的時候出貨要怎麼辦？"><button>查詢條文</button></form>
+<div id="chips"></div>
+<p id="note" role="status"></p>
+<div class="rail"></div>
+</header>
+<section class="shelf"><div id="out"></div>
+<p class="small">藍底是問題和條文都有的字詞，系統靠這些字詞排序。結果供查找條文使用，是否適用請自行確認。這一頁在你的瀏覽器裡執行，和正式版使用相同的檢索方法與條文；正式版跑在 AWS 上，入口需要 IAM 簽章。</p></section>
+<section><h2>沒有簽章的請求，進不了正式版</h2>
+<p>AWS 上的 13 項資源都由 Terraform 管理。</p>
+<ol class="flow">
+<li><h3>使用者</h3><p>用 IAM 身分為請求簽章，再送出問題</p></li>
+<li><h3>Lambda 函式 URL</h3><p>檢查簽章，沒有簽章就回 403，不會執行程式</p></li>
+<li><h3>Lambda 函式</h3><p>用 BM25 比對條文，回覆前三條與出處</p></li>
+<li><h3>CloudWatch 與 SNS</h3><p>記錄執行狀況，出錯時寄信通知</p></li></ol>
+<div class="ops">
+<div><h3>CI 不存放 AWS 金鑰</h3><p>GitHub Actions 用 OIDC 換取一小時內有效的憑證，只能讀取資源並預覽變更，不能修改。</p></div>
+<div><h3>部署由人確認</h3><p>先看 Terraform 列出的變更，再手動套用。</p></div>
+<div><h3>告警補上盲點</h3><p>程式自己接住的錯誤不會算進 Lambda 的錯誤數，所以另外從日誌統計並告警。</p></div>
+<div><h3>不記錄問題內容</h3><p>日誌只留下問題長度、狀態和命中的條號。</p></div></div></section>
+<section class="eval"><div class="cols"><div><h2>向量檢索沒有比較好，所以沒有上線</h2>
+<p>在開發時看過的口語題上，向量檢索領先很多。換成兩組沒看過的題目後，兩種方法都是 28 題命中 17 題。</p>
+<p>上線標準在測試前就訂好：命中要多於 BM25。結果沒有達到，因此保留比較簡單、也不需要容器和模型的 BM25。</p>
+<p class="small">圖中是有答案的題目裡，正確條文排進前三名的題數。題目由 AI 協助撰寫，還不是現場人員的真實提問。</p></div>
+<div id="bars"></div></div></section>
+<section><div class="cols"><div><h2>目前大約十題漏掉四題</h2></div><div>
+<p>這套方法只比對字詞，看不懂同義的說法。現場說「快過期」，法規寫「接近有效期間」，就可能找不到。</p>
+<p>知識庫也只有《西藥優良運銷準則》，不含藥事法，也不會自動追蹤修正。下一步是收集現場人員的真實提問，重新評測後再決定怎麼改。</p></div></div></section>
+<footer><h2>程式碼與實作紀錄</h2>
+<p><a href="https://github.com/seven16717-seven/gdp-regulation-qa-aws">GitHub 儲存庫</a>　<a href="https://github.com/seven16717-seven/gdp-regulation-qa-aws/blob/main/docs/evidence.md">部署、告警與 CI 的截圖</a></p>
+<p>個人技術展示，不是法律或法規遵循意見。正式引用請以主管機關公告的版本為準。條文來源：衛生福利部，106 年 12 月 28 日發布。</p></footer>
+<script>
+/*DATA*/
+/*SEARCH-BEGIN 移植自 retrieve.py，scripts/check_demo.py 會比對兩邊結果*/
+const tok=t=>{t=t.toLowerCase();const o=t.match(/[a-z0-9]+/g)||[];for(const s of t.match(/[\u4e00-\u9fff]+/g)||[]){if(s.length===1)o.push(s);else for(let i=0;i<s.length-1;i++)o.push(s.slice(i,i+2))}return o};
+const docs=CHUNKS.map(c=>{const m=new Map();for(const t of tok(c.heading+' '+c.text))m.set(t,(m.get(t)||0)+1);return m});
+const lens=docs.map(d=>[...d.values()].reduce((a,b)=>a+b,0)),avg=lens.reduce((a,b)=>a+b,0)/lens.length,df=new Map();
+docs.forEach(d=>{for(const t of d.keys())df.set(t,(df.get(t)||0)+1)});
+const rank=q=>{const T=tok(q);return CHUNKS.map((c,i)=>{let s=0;for(const t of T){const f=docs[i].get(t);if(!f)continue;const n=df.get(t);s+=Math.log(1+(docs.length-n+.5)/(n+.5))*f*2.5/(f+1.5*(.25+.75*lens[i]/avg))}return{c,s}}).sort((a,b)=>b.s-a.s)};
+/*SEARCH-END*/
+{
+const $=i=>document.getElementById(i),esc=s=>s.replace(/[&<>"']/g,m=>`&#${m.charCodeAt(0)};`);
+const no=c=>c.heading.split(' ')[0];
+const where=c=>{const p=c.file.split('-');return p.length>2?p[1]:'條文'};
+const light=(t,T)=>{const on=new Uint8Array(t.length),l=t.toLowerCase();for(const k of T)for(let i=l.indexOf(k);i>=0;i=l.indexOf(k,i+1))on.fill(1,i,i+k.length);let h='',o=0;for(let i=0;i<t.length;i++){if(on[i]!==o){h+=on[i]?'<mark>':'</mark>';o=on[i]}h+=esc(t[i])}return h+(o?'</mark>':'')};
+const PRE=[['電腦當機的時候出貨要怎麼辦？','3.5.5'],['SOP 改版後，舊版還能留在現場嗎？','4.2.8'],['冷藏藥品退回來，要有什麼證明才能再賣？','6.3.3'],['快過期的藥還能留在架上嗎？','5.5.6']];
+const ask=()=>{
+const q=$('q').value.trim(),all=rank(q),r=all.slice(0,3).filter(x=>x.s>0),T=new Set(tok(q)),p=PRE.find(x=>x[0]===q);
+[...$('chips').children].forEach((b,i)=>b.setAttribute('aria-pressed',PRE[i][0]===q));
+let n=r.length?`找到 ${r.length} 條，最相關的在左邊`:'';
+if(matchMedia('(max-width:820px)').matches)n=n.replace('在左邊','在最上面');
+if(p){const k=all.findIndex(x=>no(x.c)===p[1])+1;n=k===1?`正確條文 ${p[1]} 排在第一`:k<=3?`正確條文 ${p[1]} 排在第 ${k}`:`這題答錯了。正確條文是 ${p[1]}「接近有效期間……應立即從可銷售品庫存移開」，只排在第 ${k} 名`}
+$('note').textContent=n;
+$('out').innerHTML=r.length?r.map(x=>{const a=no(x.c),t=x.c.heading.slice(a.length+1);return `<article class="tag"><div class="no${/^[\d.]+$/.test(a)?'':' zh'}">${esc(a)}</div><h3>${esc(where(x.c))}${t?'　'+esc(t):''}</h3><p class="cut">${light(x.c.text,T)}</p></article>`}).join(''):`<article class="tag none"><h3>${q?'找不到相關條文':'請先輸入問題'}</h3><p>${q?'這個問題和 172 段條文沒有任何共同字詞。換成法規的說法再試一次，例如把「快過期」改成「有效期間」。':'例如：藥品可以直接放在地板上嗎？'}</p></article>`;
+document.querySelectorAll('.tag p.cut').forEach(e=>{if(e.scrollHeight>e.clientHeight+4){const b=document.createElement('button');b.type='button';b.textContent='顯示全文';b.onclick=()=>{b.textContent=e.classList.toggle('cut')?'顯示全文':'收合'};e.after(b)}else e.classList.remove('cut')})};
+$('chips').innerHTML=PRE.map(p=>`<button type="button">${p[0]}</button>`).join('');
+$('chips').onclick=e=>{const b=e.target.closest('button');if(b){$('q').value=b.textContent;ask()}};
+$('f').onsubmit=e=>{e.preventDefault();ask()};
+$('bars').innerHTML=[['基礎題','開發時看過',12,12,12],['口語題','開發時看過',5,10,14],['驗證一','沒看過',9,10,14],['驗證二','沒看過',8,7,14],['驗證合計','沒看過',17,17,28]].map(([a,s,x,y,n])=>`<div class="set"><b>${a}<small>${s}</small></b><div class="bar"><i style="--w:${x/n}"></i>BM25 ${x}/${n}</div><div class="bar v"><i style="--w:${y/n}"></i>向量 ${y}/${n}</div></div>`).join('');
+ask();
+window.claude?.hot?.snapshot?.(()=>({q:$('q').value}));
+window.claude?.hot?.ready?.(d=>{if(d?.q){$('q').value=d.q;ask()}});
+}
+</script></body></html>
