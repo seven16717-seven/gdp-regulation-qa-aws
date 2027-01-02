@@ -24,6 +24,8 @@ permissions:
 
 jobs:
   plan:
+    # 公開儲存庫沒有 AWS 角色與狀態儲存桶，預設略過；設定好之後，把儲存庫變數 ENABLE_TERRAFORM_PLAN 設為 true
+    if: vars.ENABLE_TERRAFORM_PLAN == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

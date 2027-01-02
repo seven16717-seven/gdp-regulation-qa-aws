@@ -155,7 +155,7 @@ Terraform 狀態存放在 S3 儲存桶（版本控制、加密、封鎖公開存
 | OIDC 登入、plan 無變動與漂移偵測 | [實作紀錄](docs/evidence.md)第 3 至 5 項截圖 |
 | 測試、評測與 Terraform 檢查 | 這個儲存庫的 Actions 頁面 |
 
-`plan.yml` 需要 AWS 角色與狀態儲存桶的名稱。公開版的 `backend.tf` 與 `oidc.tf` 已換成範例值，所以 plan 不會在這裡執行成功。
+`plan.yml` 需要 AWS 角色與狀態儲存桶的名稱。公開版的 `backend.tf` 與 `oidc.tf` 已換成範例值，所以 plan 在這裡會略過。在自己的帳號部署並填好設定後，把儲存庫變數 `ENABLE_TERRAFORM_PLAN` 設為 `true` 即可啟用。
 
 ## 如何執行
 
